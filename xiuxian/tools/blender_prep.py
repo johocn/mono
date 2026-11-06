@@ -12,6 +12,8 @@ blender_prep.py —— 把任意「已绑骨的模型」预处理成可直接烘
       --view 1,1,0.6           （相机方向：从「前-右-上」看向角色，可改）
       --margin 1.15            （取景留白）
       --toon 1                 （1=把材质转 Toon 卡通着色，保留原色/贴图；0=不动材质）
+      --remap                 （把模型现有动作名自动对齐成 8 个标准名 idle/walk/attack/cast/skill/hurt/death/dodge）
+      --map idle=Idle,attack=Sword_Attack   （手动覆盖映射，优先级高于 --remap 的自动匹配）
 
 做了什么：
   - 自动计算世界包围盒 → 正交相机 ortho_scale 自适应取景（贴合 FW/FH 宽高比）
@@ -76,6 +78,21 @@ scene.render.engine = 'BLENDER_EEVEE'
 meshes = [o for o in scene.objects if o.type == 'MESH']
 if not meshes:
     raise SystemExit("未找到网格对象")
+
+# ---- 动作名自动对齐（可选 --remap） ----
+# 下载的 CC0 人形动作名常不是标准的 idle/walk/...，这里用关键词启发式（或 --map 手动覆盖）
+# 把现有动作改名/复制成烘焙需要的 8 个名，省掉手进 Blender 改名。详见 blender_remap.py。
+if '--remap' in argv:
+    MAPRAW = getarg('--map', '')
+    overrides = {}
+    if MAPRAW:
+        for pair in MAPRAW.split(','):
+            if '=' in pair:
+                t, s = pair.split('=', 1)
+                overrides[t.strip()] = s.strip()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import blender_remap as RM
+    RM.remap_actions(overrides=overrides)
 
 
 def bbox():
