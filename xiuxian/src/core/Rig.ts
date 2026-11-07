@@ -28,7 +28,10 @@ export interface FlipbookDef {
   fw?: number;         // 帧宽（默认 sheet 宽/cols）
   fh?: number;         // 帧高（默认 sheet 高/rows）
   anchorX?: number;    // 锚点水平（0~1，默认 0.5 居中）
-  anchorY?: number;    // 锚点垂直（0~1，默认 1.0 脚底对齐 root）
+  anchorY?: number;    // 锚点垂直（0~1）：该位置对齐到 root（地面）。默认 1.0 = 单元格底边；
+                       // 若烘焙取景有留白，填实测「脚底在单元格内的比例」才能让脚贴地
+  scale?: number;      // 绘制缩放（默认 1）。烘焙单元格是源分辨率（此处 200x400），
+                       // 远大于世界像素，必须缩小才不会撑满场景
   clips: Partial<Record<ClipName, FlipbookClip>>;
 }
 
@@ -140,6 +143,8 @@ export class Rig {
   private _skelDebug?: Record<string, number>; // 临时测量用
   /** 待机灵气环（地面光环，idle 时呼吸脉动；骨骼/立绘/兜底三态通用） */
   private idleRing?: any;
+  /** 接地阴影 / 蓄力辉光：flipbook 缩小时需同比缩放，否则比角色还大 */
+  private shadowSpr?: any;
   /** Flipbook（Blender 3D→2D 序列帧）相关 */
   private sheetDef?: FlipbookDef;
   private sheetTex?: any;
@@ -177,6 +182,7 @@ export class Rig {
     shadow.graphics.drawEllipse(0, 0, 12 * s * SZ, 6 * s * SZ, "rgba(0,0,0,0.34)", null, 0);
     shadow.name = "shadow";
     this.root.addChild(shadow);
+    this.shadowSpr = shadow;
 
     this.glow = new Laya.Sprite();
     this.glow.graphics.drawCircle(0, -30 * s * SZ, 22 * s * SZ, "rgba(232,217,160,0.30)", null, 0);
@@ -514,10 +520,20 @@ export class Rig {
         const col = i % def.cols, row = Math.floor(i / def.cols);
         this.sheetFrames.push(make ? make(tex, col * this.sfw, row * this.sfh, this.sfw, this.sfh) : tex);
       }
+      const sc = def.scale ?? 1;
       const disp = new L.Sprite();
       disp.zOrder = 2;
+      // 缩放只作用于序列帧子节点：root.scaleX 仍专职朝向镜像，不被缩放污染。
+      // drawTexture 的 -ax/-ay 锚点也随之等比缩放，脚底依旧落在 root 原点（地面）。
+      disp.scale(sc, sc);
       this.root.addChild(disp);
       this.sheetDisp = disp;
+      // 地面光环/接地阴影/蓄力辉光按「序列帧实际世界高度 / 骨架基准高度」缩放，
+      // 否则角色缩到十分之一后，这些按 80px 角色画的特效会显得比人还大。
+      const fx = sc * (this.sfh / SKEL_TARGET_H);
+      if (this.idleRing) this.idleRing.scale(fx, fx);
+      if (this.shadowSpr) this.shadowSpr.scale(fx, fx);
+      this.glow.scale(fx, fx);
       this.sheetReady = true;
     }));
   }
@@ -604,6 +620,17 @@ export class Rig {
 
   get current(): ClipName {
     return this.clip;
+  }
+
+  /** 脚底到头顶的世界像素高度（血条/飘字锚点用）。
+   *  Flipbook 缩到十分之一后，固定 58 会让血条飘在半空，故按实际绘制高度自适应。 */
+  get headOffset(): number {
+    if (this.sheetReady && this.sheetDef) {
+      const sc = this.sheetDef.scale ?? 1;
+      const ay = this.sheetDef.anchorY ?? 1.0;
+      return this.sfh * ay * sc;
+    }
+    return 58 * (this.root.scaleY || 1);
   }
 
   /** 立绘档：单 clip 在时刻 t 的姿态（纯函数，便于 crossfade 混合） */

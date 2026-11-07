@@ -379,10 +379,14 @@ export class Player extends Actor {
       // 骨骼模式不再传 skelFile：zhaolong.sk 资产本就不存在，且 .sk 需 laya.ani 运行时
       // （public/libs 里缺失、长期 404），传了只会先空等再回退。直接走部件骨架，无等待。
       skelFile: undefined,
-      // —— Flipbook（Blender 3D→2D 序列帧）：已接入占位烘焙图集（tools/placeholder_hanli.blend → public/art/hanli_sheet.png）——
-      // 占位仅为验证整条链路；真实韩立模型就绪后替换 .blend 重烘即可，此配置无需改动。
+      // —— Flipbook（Blender 3D→2D 序列帧）：Knight 替身图集（public/art/hanli_sheet.png）——
+      // 真实韩立模型就绪后替换模型重烘即可，此配置无需改动。
       sheet: {
         sheet: "art/hanli_sheet.png", cols: 20, rows: 5, // 100 格图集（20×5，受 4096 纹理上限约束），帧序 0..99
+        // 单元格源尺寸 200x400 是世界像素的 10 倍；缩到十分之一才与场景比例匹配。
+        scale: 0.1,
+        // 烘焙取景有留白，角色脚底实测在单元格 92.75% 处；填此值脚才正好踩在地面锚点。
+        anchorY: 0.9275,
         clips: {
           idle:  { from: 0,  count: 16, fps: 8,  loop: true }, // 0..15
           walk:  { from: 16, count: 12, fps: 10, loop: true }, // 16..27

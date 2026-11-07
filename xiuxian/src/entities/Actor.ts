@@ -138,9 +138,9 @@ export class Actor {
     return gridToScreen(this.gx, this.gy).y;
   }
 
-  /** 头顶位置（血条/飘字锚点） */
+  /** 头顶位置（血条/飘字锚点）：flipbook 按实际绘制高度，其余档沿用固定 58 */
   get headY(): number {
-    return this.py - 58 * (this.rig.root.scaleY || 1);
+    return this.py - this.rig.headOffset;
   }
 
   protected syncSprite(): void {
