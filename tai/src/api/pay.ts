@@ -23,6 +23,7 @@ export interface PrepayResult {
 /** POST /pay/prepay — 创建待支付流水并返回收银台地址（mock）或 JSAPI 参数（微信） */
 export function prepayOrder(payload: {
   orderNo: string
+  phone: string
   channel?: string
   idempotencyKey?: string
   openid?: string

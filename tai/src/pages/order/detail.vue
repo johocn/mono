@@ -562,6 +562,7 @@ async function payNow(): Promise<void> {
   try {
     const result = await prepayOrder({
       orderNo: detail.value.orderNo,
+      phone: phone.value,
       channel: 'wechat',
       openid: getSsoOpenid() || undefined,
     })
