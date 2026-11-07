@@ -14,6 +14,9 @@ blender_prep.py —— 把任意「已绑骨的模型」预处理成可直接烘
       --toon 1                 （1=把材质转 Toon 卡通着色，保留原色/贴图；0=不动材质）
       --remap                 （把模型现有动作名自动对齐成 8 个标准名 idle/walk/attack/cast/skill/hurt/death/dodge）
       --map idle=Idle,attack=Sword_Attack   （手动覆盖映射，优先级高于 --remap 的自动匹配）
+      --keep-unrigged 1       （保留未绑骨的杂物网格；默认自动移除默认 Cube / 展示底座等）
+      --hide Sword,Shield     （按名称子串隐藏多余换装部件，逗号分隔；默认不隐藏）
+      --root-motion 1         （保留 root 位移；默认自动消除，避免角色走出单元格被裁）
 
 做了什么：
   - 自动计算世界包围盒 → 正交相机 ortho_scale 自适应取景（贴合 FW/FH 宽高比）
@@ -75,9 +78,34 @@ else:
 scene = bpy.context.scene
 scene.render.engine = 'BLENDER_EEVEE'
 
-meshes = [o for o in scene.objects if o.type == 'MESH']
+# ---- 清理未绑骨杂物 ----
+# 下载的 .glb 常混入 Blender 默认 Cube、展示底座等静态网格：它们会撑大包围盒、
+# 又挡在相机前，导致烘焙出「每帧一张静止灰地板」的假图集。
+# 只保留真正挂到骨架上的网格（角色部件 + 绑到骨上的武器/盾牌）。
+# 若场景本来没有骨架（纯静态模型）则不动，交由后续检查报错。
+CLEAN = getarg('--keep-unrigged', '0') not in ('1', 'true', 'yes')
+if CLEAN and any(o.type == 'ARMATURE' for o in scene.objects):
+    def _rigged(o):
+        return (o.parent and o.parent.type == 'ARMATURE') or any(m.type == 'ARMATURE' for m in o.modifiers)
+    junk = [o for o in scene.objects if o.type == 'MESH' and not _rigged(o)]
+    for o in junk:
+        print(f"[prep] 移除未绑骨杂物: {o.name}")
+        bpy.data.objects.remove(o, do_unlink=True)
+
+# ---- 隐藏多余换装部件 ----
+# CC0 角色包（如 KayKit Knight）常把剑/盾/头盔等所有变体塞进同一文件，
+# 全绑到骨架且默认可见，一次性渲染会变成「刺猬」。用 --hide 按名称子串批量隐藏。
+HIDE = getarg('--hide', '')
+if HIDE:
+    keys = [k.strip().lower() for k in HIDE.split(',') if k.strip()]
+    for o in scene.objects:
+        if o.type == 'MESH' and any(k in o.name.lower() for k in keys):
+            print(f"[prep] 隐藏部件: {o.name}")
+            o.hide_render = True
+
+meshes = [o for o in scene.objects if o.type == 'MESH' and not o.hide_render]
 if not meshes:
-    raise SystemExit("未找到网格对象")
+    raise SystemExit("未找到可见网格对象")
 
 # ---- 动作名自动对齐（可选 --remap） ----
 # 下载的 CC0 人形动作名常不是标准的 idle/walk/...，这里用关键词启发式（或 --map 手动覆盖）
@@ -93,6 +121,35 @@ if '--remap' in argv:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import blender_remap as RM
     RM.remap_actions(overrides=overrides)
+
+# ---- 消除 root 位移 ----
+# 下载的角色动画常带 root motion（走路/闪避整个人平移），而正交相机固定，
+# 平移会让角色走出单元格被裁。把 root 骨的 location 曲线锁到首帧值，保留四肢动作。
+# 传 --root-motion 1 可关闭此处理。
+if getarg('--root-motion', '0') not in ('1', 'true', 'yes'):
+    locked = 0
+    for act in bpy.data.actions:
+        for layer in getattr(act, 'layers', []):
+            for strip in layer.strips:
+                for slot in getattr(act, 'slots', []):
+                    try:
+                        cb = strip.channelbag(slot, ensure=False)
+                    except TypeError:
+                        cb = strip.channelbag(slot)
+                    if cb is None:
+                        continue
+                    for fc in cb.fcurves:
+                        if 'pose.bones["root"].location' not in fc.data_path:
+                            continue
+                        kps = fc.keyframe_points
+                        if not kps:
+                            continue
+                        base = kps[0].co.y
+                        for kp in kps:
+                            kp.co.y = base
+                        fc.update()
+                        locked += 1
+    print(f"[prep] 消除 root 位移：锁定 {locked} 条 location 曲线")
 
 
 def bbox():

@@ -8,3 +8,11 @@ vite.config.ts.timestamp-*.mjs
 server/data/
 test/data/
 shot-*.png
+
+# Blender 烘焙管线的本地产物（不入库）
+tools/_candidates/
+tools/__pycache__/
+tools/_knight_prepped.blend
+tools/_knight_prepped.blend1
+tools/placeholder_prepped.blend
+*.blend1

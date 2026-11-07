@@ -96,6 +96,27 @@ Flipbook 在 `Rig.ts` 里**优先级最高**（高于骨架/立绘），图集�
 脚本改用 `mathutils.to_track_quat` 直接算相机朝向。另外 Blender 里手动 `parent_bone` 会导致网格偏移，
 务必用 `bpy.ops.object.parent_set(type='BONE')` 保留世界变换。
 
+**下载 CC0 模型的三个坑**（真实用 KayKit Knight 验证时发现，`prep` 已自动化处理）：
+1. **混入静态杂物**：导入的 `.glb` 常带 Blender 默认 `Cube` / 展示底座（未绑骨、`parent=None`）。
+   它们撑大包围盒又挡在镜头前，表现是「每帧一张静止灰地板、角色只剩头顶一角」。
+   → `prep` 默认移除所有未绑骨的网格（判据：`parent` 是 ARMATURE 或有 Armature modifier）；
+   纯静态模型不受影响。`--keep-unrigged 1` 可关闭。
+2. **换装变体全可见**：角色包把剑/盾/头盔等所有变体塞进同一文件且都绑到骨架，
+   一次性渲染成「刺猬」。→ `--hide Sword,Shield`（名称子串，逗号分隔）批量隐藏。
+3. **root motion**：走路/闪避时整个人平移，正交相机固定 → 角色走出单元格被裁。
+   → `prep` 默认把 `pose.bones["root"].location` 曲线锁到首帧值（保留四肢动作）；
+   `--root-motion 1` 可关闭。
+
+Knight 替身实测命令（8 动作经 `--remap` 自动对齐）：
+```pwsh
+& $b --background --python tools/blender_prep.py -- --in knight.glb --out knight_prepped.blend `
+   --remap --map skill=Spellcast_Shoot --hide Sword,Shield
+& $b --background --python tools/blender_bake.py -- --blend knight_prepped.blend --out public/art/hanli_sheet.png --usecamera
+```
+> 验证手段：`tools/blender_inspect.py` 体检骨架/动作名；逐帧看「不透明占比 + 质心漂移」可快速识别
+> 「全是同一张静帧」这类假图集（各帧占比恒定、质心不动即为异常）。
+> 已知残留：`Death_A` 末帧角色下沉出画面下缘（CC0 动作自身问题，调 `--margin` 或换动作可解）。
+
 ## 8. 韩立 CC0 改造清单（路线②实操手册）
 目标：拿到干净可绑骨的人形基底 → 改造韩立（青袍/墨发髻/竹绿腰带/长矛）→ 绑骨 → 8 个同名 Action → 交 prep+bake。
 本手册给你照着做；真模型到手后，游戏侧 `Player.ts` 的 `sheet` 配置**一行都不用改**。
