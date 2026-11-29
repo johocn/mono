@@ -1,0 +1,171 @@
+# 07 约定与坑（动手前必读）
+
+本篇只写“踩过、会再踩”的内容。每条都给出代码依据。
+
+## 1. 自定义字段与数据库列
+
+### 1.1 列名规则
+
+Vendure 默认命名策略：**`customFields` + 字段名首字母大写、其余字母小写**。
+
+| 字段名 | 实际列名 |
+|---|---|
+| `deliveryFee` | `customFieldsDeliveryfee` |
+| `freeShippingThreshold` | `customFieldsFreeshippingthreshold` |
+| `serviceRadiusMeters` | `customFieldsServiceradiusmeters` |
+| `monthlySales` | `customFieldsMonthlysales` |
+| `shopName` | `customFieldsShopname` |
+| `businessHours` | `customFieldsBusinesshours` |
+| `copiedFrom` | `customFieldsCopiedfrom` |
+
+依据：`cjk-plugin/src/migrations/migrate-channel-econ-columns.ts`、`migrate-hotel-order-line-columns.ts`、`dev-server/migrations/1791960000000-add_order_line_copied_from.ts`。
+
+### 1.2 `DB_SYNC=0` 时的硬约束
+
+生产 PostgreSQL 关闭了自动同步（见 02 文档第 5 节）。此时：
+
+1. 新增 `customFields` 字段 = 新增数据库列，**必须在服务启动前补列**。
+2. 不要指望在 `OnApplicationBootstrap` 里补列：Vendure 启动阶段就会读取实体元数据/加载渠道，列不存在会直接崩。
+3. 正确做法：写一个幂等迁移，随启动的 `runMigrations` 执行；或上线前手工 `ALTER TABLE`（本次渠道经济字段就是“迁移 + 手工补列”双保险）。
+
+### 1.3 JSON 用 text
+
+Vendure 3.6.4 没有 `type: 'json'` 自定义字段类型。装修配置这类结构化数据用 `text` 存序列化 JSON：
+
+```ts
+{ name: 'shopContent', type: 'text', public: true }
+```
+
+读取侧统一 `parseShopContent` / `mergePageConfig`（C 端 `templates/shared/schema.ts`、`utils/merge-config.ts`），不要在每个页面各写一套 `JSON.parse`。
+
+## 2. 迁移规范
+
+### 2.1 两种迁移位置
+
+| 位置 | 适用 |
+|---|---|
+| `packages/dev-server/migrations/时间戳-名称.ts` | 全局、跨插件、订单/商品等核心表 |
+| `<plugin>/src/migrations/*.ts`，并在插件 `providers` 注册 | 插件私有表/列（campus、onebridge、cjk 都有） |
+
+启动时 `runMigrations(devConfig)` 先执行全局迁移；插件迁移作为 provider 由 Vendure 收集执行。
+
+### 2.2 必须幂等
+
+现网迁移可能被重复执行（多环境、手工跑过、启动重试）。参考 `migrate-channel-econ-columns.ts` 的写法：
+
+```ts
+const hasColumn = async (runner, table, column) => { /* information_schema / pragma 查询 */ };
+if (!(await hasColumn(queryRunner, 'channel', COL))) {
+    await queryRunner.query(`ALTER TABLE "channel" ADD COLUMN "${COL}" integer`);
+}
+```
+
+或使用 `ADD COLUMN IF NOT EXISTS`（PostgreSQL）。同时兼容 MySQL 时写分支判断（`queryRunner.connection.options.type`）。
+
+### 2.3 迁移与实体同步
+
+- 新增实体：在插件 `entities: [...]` 注册，同时写建表迁移。
+- 新增列：先改实体/customFields，再写迁移。
+- 改完跑一次 `migrations-coverage.spec.ts`（campus）或对应包测试，避免“代码有字段、库里没列”。
+
+## 3. 插件注册顺序
+
+顺序不是审美问题，是行为覆盖问题。已证实的约束：
+
+| 约束 | 原因 |
+|---|---|
+| `LogisticsPlugin` 在 `MarketplacePlugin` 之后 | 两者都设置 `stockLocationStrategy`，后注册生效 |
+| `DeliveryGatewayPlugin` 在 `LogisticsPlugin` 之后 | 依赖物流策略已就绪 |
+| `RelaxArrangingPaymentGuardPlugin` 在 Marketplace/Logistics 之后、`DisableSellerSplitPlugin` 之前 | 只替换默认订单流程，不影响自定义流程 |
+| `DisableSellerSplitPlugin` 必须最后 | 覆盖 Marketplace 的 `orderSellerStrategy`，防止租户订单被拆成幽灵配送子单 |
+| `DiyPlugin` 在价格策略设置之后 | Diy 的价格包装器要委托原策略 |
+| `WechatpayPlugin` 无条件注册 | 曾因按 env 条件加载导致生产缺支付方式；现由渠道 `payConfig` 决定可用性 |
+
+经验：新增插件若在 `configuration` 里改全局策略（订单流程、库存策略、价格策略、权限），先全文搜索 `config.orderOptions` / `stockLocationStrategy` / `orderItemPriceCalculationStrategy`，确认自己应该排在谁后面。
+
+## 4. 鉴权与权限
+
+1. **admin resolver 必须写 `@Allow`**。Vendure 的 `PermissionGuard` 在无 `@Allow` 时拿到空权限列表会直接放行，等于匿名可访问。历史漏洞见 `docs/vendure-hardening-plan.md`。
+2. **GraphQL 未认证时 HTTP 仍是 200**。必须读 `errors[].extensions.code`：
+   - `UNAUTHORIZED`：登录态失效；
+   - `FORBIDDEN`：本 fork 里“无会话”和“权限不足”都可能返回，需再用 `me` 探测区分。
+   两端 client 都已实现（`vshop/src/api/client.ts`、`web-admin/src/apis/client.ts`），新代码不要只看 `response.status`。
+3. **`vendure-token` 是渠道 token，不是登录 token**。登录态用 `Authorization: Bearer` 或 Cookie。
+4. **`COOKIE_SECRET` 必填且 ≥32 字符**，否则拒绝启动；生产禁止回落默认值。
+5. **Cookie 名分离**：`vshop_sid`（C 端）/ `vadmin_sid`（后台），不要合并。
+6. **写请求受 CSRF 守卫**：跨站 `Origin` 会被 403 `CSRF_BLOCKED`。新站点上线要把 origin 加进 `CSRF_ALLOWED_ORIGINS`。
+7. **登录限速**：IP + 账号，5 次失败 / 15 分钟，进程内计数；多实例部署时该限速不共享。
+
+## 5. 多租户
+
+- 业务代码里优先用 `ctx.channel`，不要信任前端传来的 `channelId`；需要按渠道过滤订单时走 `order_channels_channel` 关联（见 `cjk-plugin/src/picking/pick-batch.service.ts` 注释）。
+- 公开查询（`shopChannels`、`shopDiscovery`）只对“当前已解析渠道”返回 token，其余为 `null`，避免一次公开请求泄露全部渠道 token。
+- **空 `vendure-token` 会静默落到默认渠道**，这是 C 端最隐蔽的 bug 来源。前端有租户闸门；后端新公开接口如果依赖渠道，要显式校验 `ctx.channel` 是否为预期渠道。
+- 域名解析有缓存（前端 `sessionStorage`），换域名/换绑定后需要清缓存或换 key。
+- 平台主域与独立租户域名的行为不同：前者进 `platformMode` 聚合首页，后者只展示本店。改首页逻辑先确认当前处于哪种模式。
+
+## 6. 订单与支付
+
+1. **`rawBody: true` 不可去掉**。微信支付 V3 回调验签基于原始报文字节，`JSON.stringify` 往返会因空白差异导致验签失败。
+2. **支付状态机被放宽**：`RelaxArrangingPaymentGuardPlugin` 允许无顾客/无配送方式进入 `ArrangingPayment`；C 端 `payment.vue` 的 `PAYABLE_STATES` 含 `AddingItems` 并自行 transition。改订单流程时不要只改后端。
+3. **Marketplace 会拆子单**：`DisableSellerSplitPlugin` 已强制恢复 `DefaultOrderSellerStrategy`。如果发现“一单变两单”，先确认这个插件是否还在最后。
+4. **回调必须幂等**：支付回调、退款重试、超时补偿都可能重复触发。参考 `order-timeout-plugin` 的补偿字段（`customFieldstimeoutcompensatedat` 等）与 campus 的 `compensation-task`。
+5. **售后有送达门槛**：`AfterSalesPlugin` 配置 `requireOrderCustomField: { field: 'deliveryStatus', value: 'delivered' }`，外卖单未送达不能售后；普通快递/自提单无配送档案会自动放行。
+6. **支付回调路由**：微信按 `WECHATPAY_CALLBACK_METHOD_MAP` 从回调 Host 映射 PaymentMethod code；新增站点要同步维护。
+
+## 7. 定时任务与多实例
+
+- 生产是 pm2 **单进程**，所以 `schedulerOptions.runTasksInWorkerOnly = false`。如果改成多进程/集群，要重新评估：同一任务会被每个进程各跑一次。
+- `RUN_JOB_QUEUE=1` 才启动 JobQueue 消费者；漏设会导致队列任务堆积。
+- campus 的冷却/限频/去重依赖 `CAMPUS_DEDUPE_DRIVER`：
+  - 单实例可用 `memory`；
+  - 多实例必须 `db` 或 `redis`，否则去重失效；
+  - `CAMPUS_INSTANCE_COUNT` 扩容时同步修改。
+- 关键任务有 advisory lock / job lock（`campus-job-locks.spec.ts`、`advisory-lock.ts`），新增任务照抄锁模式，避免重复执行。
+
+## 8. GraphQL 限制
+
+| 限制 | 值 | 位置 |
+|---|---|---|
+| 查询深度 | 默认 12（`GRAPHQL_MAX_DEPTH` 可调） | `dev-server/graphql-depth-limit.ts` |
+| 生产复杂度 | 9500 | `HardenPlugin.init({ maxQueryComplexity: 9500, apiMode: 'prod' })` |
+| 生产 introspection/playground | 关闭 | `IS_PROD` 分支 |
+| 开发 Playground | 开启 | 非生产 |
+
+C 端大首页查询容易触发复杂度上限。优化顺序：减少嵌套字段 → 拆查询 → 分页/懒加载，而不是直接调高上限。
+
+## 9. 前端坑
+
+1. **构建模式决定 API 域名**：`build:h5` → e.joho.cn，`build:h5:lindabang` → www.lindabang.cn。发错站点必炸，构建后跑 `verify:h5:lindabang`。
+2. **租户闸门不能绕过**：页面首屏请求必须等 `tenantStore.token` 就绪，否则会拿到默认渠道数据。
+3. **H5 与小程序能力不同**：H5 可 `<component :is>` 动态模板，小程序只能 `v-if` 静态链。新增模板两处都改。
+4. **GraphQL 错误是 200**：统一看 `errors[].extensions.code`，不要只看 HTTP 状态。
+5. **超时要显式传**：支付/下单用 `PAYMENT_REQUEST_TIMEOUT_MS`，普通请求默认 15s；不要写无限等待。
+6. **后台部署路径固定 `/guanli/`**：改 base 要同步 `src/manifest.json` 的 `h5.router.base` 与 Nginx。
+7. **环境变量只认 `VITE_`**：没前缀不会进产物；密钥禁止进前端，提交前跑 `npm run check:secrets`。
+8. **条件编译**：跨端代码用 `// #ifdef H5` / `// #ifndef H5`，不要用 `window` 直接判断（小程序会报错）。
+
+## 10. 代码约定
+
+- **API 分层**：页面不直接拼 GraphQL。C 端放 `src/api/queries|mutations`，后台放 `src/apis/*.ts`。
+- **金额单位**：后端/接口链路大量使用“分”；展示层用 `src/utils/format.ts` / `shopDisplay.ts` 转元，不要在页面里手写 `/100`。
+- **纯函数优先**：优惠计算、装修合并、距离/排序等写成纯函数并补 vitest（现有 `utils/*.test.ts` 是范例）。
+- **i18n**：后台菜单用 `menu.*` key，C 端文案走 `vue-i18n`；硬编码中文只应出现在注释或兜底。
+- **权限点集中定义**：campus 在 `src/permissions.ts`，cjk 在 `tenant-permissions.ts` / `pickup-permissions.ts`；不要散落字符串。
+- **迁移与实体同改**：任何 schema 变更都要有对应迁移，并考虑 `DB_SYNC=0`。
+- **生产日志**：生产 `LogLevel.Info`，不要用 `console.log` 打业务细节；调试用 `Logger` 并带 `loggerCtx`。
+
+## 11. 改动前检查清单
+
+```
+[ ] 改的是插件还是 dev-server？业务代码不要写进 dev-server
+[ ] 新增 customFields 是否有迁移？DB_SYNC=0 时列是否已存在？
+[ ] 新增 admin resolver 是否写了 @Allow 权限？
+[ ] 插件注册顺序是否影响全局策略（订单/库存/价格/权限）？
+[ ] 新增定时任务是否幂等、是否加锁、多实例是否安全？
+[ ] 前端是否用对构建模式？tenant token 是否就绪？
+[ ] 后台新页面是否注册 pages.json + menus.ts + 权限点？
+[ ] 是否补了对应单测（*.spec.ts / *.test.ts）？
+[ ] 是否跑了相关包的 test/build？产物是否包含新包？
+[ ] 是否误提交密钥、构建产物、临时脚本？
+```
