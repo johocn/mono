@@ -99,10 +99,12 @@ docs/projects/<project>/
 - [ ] 链接锚点与标题一致，标题改动时同步改锚点。
 - [ ] 外部链接优先使用官方文档，不使用会过期的短链。
 
-检查旧路径残留：
+检查旧路径与绝对链接：
 
 ```powershell
-Select-String -Path 'd:\zhao\docs\**\*.md' -Pattern 'project-guide|docs/[a-z-]+/' -ErrorAction SilentlyContinue
+Get-ChildItem 'd:\zhao\docs' -Recurse -Filter *.md |
+  Where-Object { $_.Name -ne 'documentation-checklist.md' } |
+  Select-String -Pattern 'project-guide|\]\([A-Za-z]:\\'
 ```
 
 ---
@@ -207,8 +209,10 @@ Get-ChildItem 'd:\zhao\docs\projects' -Directory | Select-Object -ExpandProperty
 # 查看项目文档文件
 Get-ChildItem 'd:\zhao\docs\projects\vendure' -File | Select-Object Name
 
-# 查找旧路径/绝对路径残留
-Select-String -Path 'd:\zhao\docs\**\*.md' -Pattern 'project-guide|d:\\zhao' -ErrorAction SilentlyContinue
+# 查找旧路径/绝对链接残留
+Get-ChildItem 'd:\zhao\docs' -Recurse -Filter *.md |
+  Where-Object { $_.Name -ne 'documentation-checklist.md' } |
+  Select-String -Pattern 'project-guide|\]\([A-Za-z]:\\'
 
 # 分仓库查看待提交状态
 git -C d:\zhao status --short -- docs
