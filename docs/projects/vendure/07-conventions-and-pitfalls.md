@@ -112,6 +112,8 @@ if (!(await hasColumn(queryRunner, 'channel', COL))) {
 4. **回调必须幂等**：支付回调、退款重试、超时补偿都可能重复触发。参考 `order-timeout-plugin` 的补偿字段（`customFieldstimeoutcompensatedat` 等）与 campus 的 `compensation-task`。
 5. **售后有送达门槛**：`AfterSalesPlugin` 配置 `requireOrderCustomField: { field: 'deliveryStatus', value: 'delivered' }`，外卖单未送达不能售后；普通快递/自提单无配送档案会自动放行。
 6. **支付回调路由**：微信按 `WECHATPAY_CALLBACK_METHOD_MAP` 从回调 Host 映射 PaymentMethod code；新增站点要同步维护。
+7. **取消/退款口径三处联动**：`cjk-plugin/src/order/my-orders-shop.resolver.ts`（`PAID_CANCELLABLE_HALL_STATUSES`）、`campus-delivery-plugin/src/cancel-guard.process.ts`、C 端 `order-detail.vue` 的 `canCancel` 必须同口径（当前：未取货即可取消），改一处不同步会出现「按钮能点、后端拒绝」。详见 [09 文档](./09-order-cancel-refund-and-checkout.md)。
+8. **微信回调多渠道歧义会吞掉整笔订单**：渠道共用商户号时，交集多个渠道曾被一律 `AMBIGUOUS_CHANNEL` 拒绝，导致付款成功却永远停在 `PaymentAuthorized`（无法退款/取消）。同商户（appId+mchId 一致）按订单首个渠道结算并打 `AMBIGUOUS_CHANNEL_RESOLVED`。详见 [09 文档](./09-order-cancel-refund-and-checkout.md#4-微信支付回调与结算)。
 
 ## 7. 定时任务与多实例
 
@@ -147,8 +149,10 @@ C 端大首页查询容易触发复杂度上限。优化顺序：减少嵌套字
 9. **骑手端跨端能力必须走适配层**：导航与拨号统一走 `waimai/src/pkg-rider/nav-phone.ts`（`planNav/planFullNav/planCall` + `executeNavPlan/executeCallAction`），页面禁止直接 `window.location.href` 或裸 `uni.makePhoneCall`。小程序用 `wx.openLocation`/`uni.openLocation`，H5 微信内优先腾讯 URI，手机浏览器走高德 URI，桌面复制地址；拨号在小程序/App 走系统拨号，H5 手机端可短信，桌面只复制。
 10. **部署替换 hash 资源会让旧页面白屏**：用户停留在旧 index.html 时，点路由会 `import` 已删除的旧 chunk，报 `Failed to fetch dynamically imported module`。发布脚本已保留线上旧 `assets` 7 天，并写入 `version.json` 供页面提示刷新；排查该报错先看服务器上旧 chunk 是否还在，不要先怀疑业务代码。
 11. **骑手信用分只影响「接新单」**：`rider.service.ts` 拆分两个守卫——`requireApprovedRider`（仅审核态，用于在途任务/导航/路线/联系顾客/取货送达/转单/钱包/大厅只读）与 `assertApprovedRider`（审核态 + 信用分≥60 + 合规未阻断，仅用于抢单/批量接单/接自营单/预约接力/上线）。新增骑手接口时按此口径选守卫，扣分不得导致已接订单无法送达。
-12. **校外直送必须标点**：校内单靠楼栋坐标导航；校外（R3）没有楼栋，坐标来自顾客下单时标注——`campusSetDeliveryTarget(lat, lng)` 写入 activeOrder `customFields.lat/lng`（gcj02），`riderNav` 在无楼栋坐标时用订单坐标兜底。**未标注不阻断下单**：结算页黄色提示 + 提交前二次确认，骑手端降级为「复制收货地址」，不要报「未配置地图 Key」。换收货地址必须清空已标点，否则会把骑手导到上一个地址。
-13. **H5 地图选点依赖 Key**：`LocationPicker` 使用 uni-app `map` 组件，H5 底图 key 由 `main.ts` 注入 `__uniConfig.qqMapKey`（来自 `VITE_QQMAP_KEY`）；初始中心用 `forwardGeocode(收货地址)` 解析，失败回退定位。小程序/App 用原生 `map` 点击取点。
+12. **校外直送必须标点**：校内单靠楼栋坐标导航；校外（R3）没有楼栋，坐标来自顾客下单时标注——`campusSetDeliveryTarget(lat, lng)` 写入 activeOrder `customFields.lat/lng`（gcj02），`riderNav` 在无楼栋坐标时用订单坐标兜底。**未标注不阻断下单**：结算页黄色提示 + 提交前二次确认，骑手端降级为「复制收货地址」，不要报「未配置地图 Key」。换收货地址必须清空已标点，否则会把骑手导到上一个地址。详见 [10 文档](./10-delivery-address-and-coordinates.md)。
+13. **H5 地图选点依赖 Key**：`LocationPicker` 使用 uni-app `map` 组件，H5 底图 key 由 `main.ts` 注入 `__uniConfig.qqMapKey`（来自 `VITE_QQMAP_KEY`）；初始中心用 `forwardGeocode(收货地址)` 解析，失败回退定位。小程序/App 用原生 `map` 点击取点。详见 [10 文档](./10-delivery-address-and-coordinates.md#4-坐标标点组件h5-地图)。
+14. **内联 style 的 rpx 在 H5 不生效**：构建只把 `<style>` 里的 rpx 编译成 rem，`:style="{ width: '104rpx' }"` 会被浏览器当非法值丢弃（图片空白/尺寸错乱）。统一走 `waimai/src/components/VImage.vue` 的 `toPx()`（运行时 `uni.upx2px`）或把尺寸写进 class。
+15. **结算页按钮卡「处理中」= 提前 return 没复位 loading**：`submitting`/`showLoading` 必须放在 `try/finally`；订单已在 `ArrangingPayment` 时要走 `resumePay()` 续付，不要重跑地址/配送/transition。详见 [09 文档](./09-order-cancel-refund-and-checkout.md#5-结算页checkout交互约定)。
 
 ## 10. 代码约定
 

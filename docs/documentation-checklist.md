@@ -21,6 +21,7 @@
 | 功能设计、技术方案 | `docs/specs/` | 支付方案、数据模型设计 |
 | 实施计划、排期拆解 | `docs/plans/` | 迭代计划、迁移步骤 |
 | 过程性研究/一次性排查 | `docs/superpowers/` | 调研记录、临时实验 |
+| 已上线的历史落地记录 | `docs/changelog/`（按月，索引 `changelog/README.md`） | 某日上线/事故/排障结论（新内容仍写专题页） |
 | 跨项目通用内容 | `docs/` 根 | 工作区总览、通用发布流程 |
 | 历史专题深挖 | `docs/*.md` | 安全加固、对账口径 |
 
@@ -87,6 +88,8 @@ docs/projects/<project>/
 - `d:\zhao\vendure\PROJECT_GUIDE.md`
 - `d:\zhao\vshop\PROJECT_GUIDE.md`
 - `d:\zhao\strapi\PROJECT_GUIDE.md`
+- `d:\zhao\strapi-course\PROJECT_GUIDE.md`
+- `d:\zhao\strapi-backend\PROJECT_GUIDE.md`
 
 ---
 

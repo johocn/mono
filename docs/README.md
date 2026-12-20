@@ -17,6 +17,7 @@ d:\zhao\docs\
 ├── domains\                   # 领域专题
 ├── specs\                     # 设计规格
 ├── plans\                     # 实施计划
+├── changelog\                 # ★ 历史落地记录（按月归档，新内容写专题页，仅历史事实追加）
 ├── superpowers\               # 过程性计划/研究记录
 └── *.md                       # 历史专题文档（跨项目或单项目深挖）
 ```
@@ -28,6 +29,7 @@ d:\zhao\docs\
 | 项目开发入门、架构、规范 | `docs/projects/<项目>/` | 启动流程、插件规范、检查清单 |
 | 操作手册、培训材料 | `docs/manual/` | 后台操作、骑手/商家手册 |
 | 方案与设计 | `docs/specs/`、`docs/plans/` | 功能设计、迁移方案 |
+| 历史落地记录 | `docs/changelog/` | 按月归档的已上线事项（[索引](./changelog/README.md)） |
 | 历史专题 | `docs/*.md` | 安全加固、支付迁移、对账口径 |
 
 ## 2. 已建立文档的项目
@@ -35,13 +37,13 @@ d:\zhao\docs\
 | 项目 | 代码目录 | 文档入口 | 说明 |
 |---|---|---|---|
 | Vendure 电商 | `vendure`、`vshop`、`vshop/web-admin` | [projects/vendure/README.md](./projects/vendure/README.md) | 多租户电商：Vendure 后端 + C 端 + 运营后台 |
-| Strapi 内容平台 | `strapi`、`strapi-course`、`strapi-backend`、`strapi-wealth` | [projects/strapi/README.md](./projects/strapi/README.md) | Strapi v5 插件化后端 + 多个前端 |
+| Strapi 内容平台 | `strapi`、`strapi-course`、`strapi-backend`、`strapi-wealth` | [projects/strapi/README.md](./projects/strapi/README.md) | Strapi 5.47 插件化后端（22 个 `zhao-*` 插件）+ C 端 + 运营/SSO 后台 |
 
 ### 2.1 两个项目的边界
 
-- **Vendure 电商**：`docs/projects/vendure/` 下的 8 篇文档，覆盖 `vendure` / `vshop` / `vshop/web-admin`。
-- **Strapi 内容平台**：以 `docs/project-architecture.md` 为核心资料，`docs/projects/strapi/README.md` 只是入口与索引。
-- 两套系统互不替代：电商的租户、订单、支付看 Vendure；内容、课程、SSO、官网看 Strapi。
+- **Vendure 电商**：`docs/projects/vendure/` 下的 9 篇文档，覆盖 `vendure` / `vshop` / `vshop/web-admin`。
+- **Strapi 内容平台**：`docs/projects/strapi/` 下的 9 篇文档，覆盖 `strapi` / `strapi-course` / `strapi-backend`；更深的插件分册见 `strapi/docs/code-wiki/`。
+- 两套系统互不替代：电商的租户、订单、支付看 Vendure；内容、课程、积分、SSO、官网看 Strapi。
 
 ## 3. 仓库根入口约定
 
@@ -56,6 +58,8 @@ d:\zhao\docs\
 - `vendure/PROJECT_GUIDE.md`
 - `vshop/PROJECT_GUIDE.md`
 - `strapi/PROJECT_GUIDE.md`
+- `strapi-course/PROJECT_GUIDE.md`
+- `strapi-backend/PROJECT_GUIDE.md`
 
 **不要**把完整文档复制进仓库：`vendure/docs/` 是 Vendure 官方文档包 `@vendure/docs`（MDX + manifest），占用会污染上游结构；`vshop/docs/` 已有运营手册与截图，定位不同。
 
