@@ -25,7 +25,7 @@ AddingItems → ArrangingPayment → PaymentAuthorized → PaymentSettled → (�
 | 订单状态 | 走哪条 | 做什么 | 注意 |
 |---|---|---|---|
 | `Created` / `AddingItems` / `ArrangingPayment` | 未付款分支 | `orderService.cancelOrder` | 无资金动作 |
-| `PaymentAuthorized` | 未付款分支（“已下单未结算”） | 逐笔 `paymentService.cancelPayment` → `orderService.cancelOrder` | **这里不退款**：若该笔微信支付实际已扣款，会变成“取消成功但没退款”。根治靠第 3 节把回调结算修好 |
+| `PaymentAuthorized` | 未付款分支（“已下单未结算”） | 逐笔 `paymentService.cancelPayment` → `orderService.cancelOrder` | 这里**不主动退款**：若该笔微信支付其实已扣款（回调还没到），由第 4 节的「回调兜底自动退款」+「顾客自助重发」补退 |
 | `PaymentSettled` | `cancelPaidOrder` | `refundAllPaid` → 原路退款 → 取消订单 | COD 单退款需凭证门禁，失败会落 `hallStatus=refund_failed` |
 
 `PaymentAuthorized` 分支还有两条硬前置：含酒店行的单走酒店专用退改；支付集合里出现 `Settled/Error` 一律拒绝自助取消。
@@ -58,7 +58,8 @@ AddingItems → ArrangingPayment → PaymentAuthorized → PaymentSettled → (�
 
 ```bash
 sudo grep -a 'wechatpay.notify' /home/vendure/.pm2/logs/vendure-out.log | tail -20
-# 关键字：AMBIGUOUS_CHANNEL（拒绝）、AMBIGUOUS_CHANNEL_RESOLVED（同商户放行）、ORDER_NOT_FOUND
+# 关键字：AMBIGUOUS_CHANNEL（拒绝）、AMBIGUOUS_CHANNEL_RESOLVED（同商户放行）、ORDER_NOT_FOUND、
+#         NO_AUTHORIZED_PAYMENT（无待结算支付）、AUTO_REFUND_DONE / EXISTS / FAILED / SKIPPED
 ```
 
 ```sql
@@ -68,7 +69,13 @@ select o.id, o.code, o.state, o."customFieldsHallstatus" as hall,
 from "order" o order by o.id desc limit 20;
 ```
 
-5. 遗留数据要人工处理：`order.state=Cancelled` 但 `payment.state=Authorized` 的微信单，说明取消时没退款，需按支付流水核账。
+5. **「已取消但已收款」兜底自动退款（2026-12-20 上线）**：`settleOrderPayment` 找不到 `Authorized` 支付时不再直接丢弃。若订单已是 `Cancelled`，回调里已知微信**确实收了款**，于是调用 `WechatpayService.refundCancelledOrder()` 补退：
+   - `out_refund_no` 固定为 `AUTO-<订单号>`，微信侧按该编号幂等，回调重投/顾客重复点击都只会命中同一笔退款；
+   - 退款额 = `min(回调金额, 该笔支付金额, 支付金额 − 已退额度)`；凭证按支付记录自身的 `payment.method`（`wechatpay-jsapi/mp/h5` 的 appid 不同，取错方法会 401）；
+   - 失败抛 `AUTO_REFUND_FAILED` 500，让微信按重试策略继续投递；成功后把结果写进 `payment.metadata.wechatRefund`（管理端可见，C 端据此隐藏入口）；
+   - 日志关键字：`AUTO_REFUND_DONE` / `AUTO_REFUND_EXISTS` / `AUTO_REFUND_FAILED` / `AUTO_REFUND_SKIPPED`。
+6. **顾客自助重发**：Shop mutation `wechatpayRequestOrderRefund(orderId: ID!)`（`wechatpay-shop.resolver.ts`）。仅本人订单、仅 `Cancelled` 状态可调，内部与兜底共用同一编号；返回 `success / processing / already / no_need / failed`。C 端入口：订单详情 `canRequestRefund` → 「再次发起退款」按钮，`payment.metadata.wechatRefund.status` 为 `success/processing` 时自动隐藏。
+7. 遗留数据要人工处理：`order.state=Cancelled` 且 `payment.state=Cancelled` 但微信侧已扣款的单（历史资损），直接按 `AUTO-<订单号>` 补退；对账口径见上面的 SQL + 微信退款查询。
 
 ## 5. 结算页（checkout）交互约定
 
@@ -89,6 +96,7 @@ from "order" o order by o.id desc limit 20;
 
 - [ ] 取消窗口三处（resolver / cancel-guard / `canCancel`）口径一致
 - [ ] 涉及 `PaymentSettled` 的退款分支有单测，COD 有凭证门禁说明
+- [ ] 改到「已取消订单补退款」时，`AUTO-<订单号>` 编号规则与 `payment.metadata.wechatRefund` 口径保持一致（`wechatpay.service.ts::refundCancelledOrder`）
 - [ ] 结算页新增提前 `return` 的分支都在 `finally` 里复位 loading/`submitting`
 - [ ] 新增尺寸/图片依赖 `VImage.toPx()` 或 CSS class，不用内联 rpx
 - [ ] 线上验证：`shop-api` 200 + 一条真实订单走完取消链路 + 日志无 `AMBIGUOUS_CHANNEL`
