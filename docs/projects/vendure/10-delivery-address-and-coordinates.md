@@ -73,8 +73,9 @@ campusSetDeliveryTarget(
 2. 随后自动选**学校 → 校区 → 楼栋**（纯函数 `pickSchool / pickZone / pickBuilding`）：文本命中优先（详细地址写着「吉林大学」「2号楼」等），否则省市区唯一命中（同区多所学校不猜，交回顾客手选）。
 3. 学校/校区/楼栋的数据源与手选完全一致（`fetchSchools/fetchZones/fetchBuildings`），选中后仍可用原来的 picker 修改 —— 既有校区/楼栋交互不变。
 4. 所有判定都是"唯一命中才自动选"，宁可不选也不选错；单测 `tests/address-autofill.spec.ts` 覆盖省市区命中、文本命中、同区多校、单校区/单楼栋兜底。
-5. **H5 自动定位的两条通路**（`getCurrentPosition`）：微信内先走 JS-SDK `wx.getLocation({type:'gcj02'})`（`utils/wechat.ts::getWxLocation`，`jsApiList` 已含 `getLocation`，签名走 zhao-sso `jssdk-signature`）；非微信/签名不可用时退 `uni.getLocation`（浏览器定位，超时 8s，权限被拒即返回 null）。微信浏览器的 `navigator.geolocation` 常被策略拒绝，JS-SDK 才是主通路。H5 兜底定位要求 `accuracy ≤ 1500m`：uni-h5 在浏览器定位失败时会静默退回 IP 定位（精度几公里），这种坐标会把详细地址带到隔壁街，直接丢弃。
+5. **H5 自动定位的两条通路**（`getCurrentPosition`）：微信内先走 JS-SDK `wx.getLocation({type:'gcj02'})`（`utils/wechat.ts::getWxLocation`，`jsApiList` 已含 `getLocation`，签名走 zhao-sso `jssdk-signature`，JS-SDK 超过 5s 未返回即视为不可用）；非微信/签名不可用时退 `uni.getLocation`（浏览器定位，超时 12s，权限被拒才返回 null）。微信浏览器的 `navigator.geolocation` 常被策略拒绝，JS-SDK 才是主通路。**低精度结果不再丢弃**：uni-h5 在浏览器定位失败时会静默退回 IP 定位（精度几公里），直接判失败会让自动定位整体不可用；现在照常回填，并在 `accuracy > 1500m` 时提示「精度较低，请核对或用地图选点」，把纠正权交给顾客。
 6. **手动定位（地图选点）兜底**：自动定位失败/被拒时，地址编辑页有「地图选点」、结算页内联表单有「地图选点填地址」，都用 `LocationPicker` 拖地图选点 → `reverseGeocode` → 回填省市区 + 详细地址 + 学校/校区/楼栋（`applyGeo(addr,{overwriteDetail:true})` 覆盖地址，门牌仍可编辑）。结算页内联表单的 `onMarked` 同样按「顾客主动换点」覆盖详细地址，避免自动定位留下的路名残留。即"自动定位优先，拿不到就手动定位"，两条路输出同一份表单数据。
+7. **新增地址自动流程**：地址编辑页在 `addressId` 为空（新增）时进页即自动 `locateFill(false)`，成功直接带出省市区/详细地址/学校校区；定位或逆地理没有数据时自动 `openMapPick()` 打开地图选点，不需要顾客再找按钮。结算页自动定位失败、逆地理失败的弹窗也直接提供「地图选点」出口。
 
 ## 5. 骑手端导航与联系顾客
 
