@@ -65,6 +65,8 @@ platformMode = false → 按 homeLayout 选择模板组件
 
 外卖入口（`hasTakeawayTenants`）在 H5 下整页跳到 `/waimai/` 子应用，以重置租户上下文。
 
+平台首页定位（`composables/usePlatformLocation.ts` + `components/PlatformLocationSheet.vue`）：基准优先级 = 默认收货地址（城市中心近似） > GPS > 手动城市；`PlatformMapPicker` 用高德 JS 底图选点。H5 的 GPS 探测先走微信 JS-SDK `wx.getLocation`（`utils/wechat.ts::getWxLocation`，签名优先取同源 `GET /wechat-auth/jssdk-signature?url=`，zhao-sso 兜底），再退 `navigator.geolocation` —— 微信内后者经常直接被拒，是首页「重新定位」提示「定位权限未开启」的根因。
+
 ## 4. 模板体系与装修
 
 `src/templates/` 下并存多套模板：

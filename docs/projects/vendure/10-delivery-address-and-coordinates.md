@@ -48,14 +48,33 @@ campusSetDeliveryTarget(
 3. 校外地址才显示「标注送达坐标」：未标注时黄色提示「骑手只能送到门口/无法送到楼下」，**不阻断下单**，提交前二次确认。
 4. **换地址必须清空已标点**（否则会把骑手导到上一个地址）。
 5. 楼栋缺坐标时提示「会回退默认交接点」，不允许静默降级。
+6. 标点面板打开即以「收货地址 → 店铺坐标 → 定位」为中心（见第 4 节），不再固定在写死的默认城市。
+7. **定位自动填写（少一次手写）**：地址簿为空时的内联表单有「定位自动填写地址」（`autoFillInlineAddress`），一次带出省市区 + 详细地址 + 学校/校区/楼栋；已有地址簿地址时不覆盖，改地址走地址簿/地址编辑页。
+8. **标点即带出地址**：`LocationPicker` 点「确定」时会逆地理，把 `address` 一起 emit；结算页在内联表单场景下用它补省市区/详细地址/学校校区，顾客只补门牌号 —— 「先标点 → 自动出地址」与「先写地址 → 再标点」两条路都通。
 
 ## 4. 坐标标点组件（H5 地图）
 
 文件：`waimai/src/components/LocationPicker.vue`
 
 - H5 用 uni-app `map` 组件，底图 key 由 `main.ts` 注入 `__uniConfig.qqMapKey`（来自 `VITE_QQMAP_KEY`）；缺 key 时地图白屏 ⇒ 线上报「未配置地图 Key」的根因在这里。
-- 初始中心：`forwardGeocode(收货地址)` 解析，失败再退定位；小程序/App 用原生 `map` 点击取点。
+- **初始中心优先级**（`utils/geo.ts::pickMarkCenter`，纯函数有单测）：上次标注 → 收货地址正向解析（`forwardGeocode`，地址取 `formatAddressText`，含 `customFields.district`）→ 配送目标店铺坐标（`waimaiStoreList` 的 `storeLat/storeLng`，来自 `campus_fulfillment_config`）→ 当前定位 → 默认中心。
+- **地图要等中心算完再挂载**：H5 的 `map` 只在初始化时吃中心点，先挂默认中心再改 props 会停在默认城市；解析期间显示「正在定位送达位置…」，解析完再渲染并把准星放中心。
+- **取点方式**：拖动地图让准星对准送达点（`regionchange` → `getCenterLocation`，H5 不支持时回落到事件中心点）或直接点击地图；确定时取当前准星/已选点。
+- **没有任何可信中心时不冒充已选**：地址解析、店铺坐标、定位全失败时，面板只给默认地图底图并提示「没能识别收货地址和定位，请手动拖动地图选择送达点」，未手动选点即点「确定」会拦截（避免把默认城市坐标写进订单，把骑手导到外城市）。
+- **重新定位工具条**：收货地址 / 我的位置 / 店铺位置三个胶囊，随时把中心切回去（`moveToLocation`，不支持时靠 `latitude/longitude` 响应式）。
 - 输出 gcj02 坐标，直接进 `campusSetDeliveryTarget(lat,lng)`。
+- **确认时逆地理**：`confirm()` 调 `reverseGeocode` 把地址一并回传（`picked` 事件带 `address`），结算页据此自动填地址/学校校区；逆地理失败只丢这个附加信息，不影响坐标。
+
+## 4.1 定位 → 表单自动填充（地址新增/修改）
+
+文件：`waimai/src/pkg-user/pages/address-edit.vue`、`waimai/src/utils/address-autofill.ts`
+
+1. 地址编辑页顶部「定位自动填写」：`getCurrentPosition(true)` → `reverseGeocode` → 省市区 + 详细地址（`geoToAddressFields`，只补未填项，不覆盖已写门牌）。详细地址优先用逆地理返回的**住宅类 POI**（小区/楼栋，请求带 `get_poi=1`），没有才用街道门牌 —— 直接取 `street` 会把小区地址填成路名（如「政兴路」）。
+2. 随后自动选**学校 → 校区 → 楼栋**（纯函数 `pickSchool / pickZone / pickBuilding`）：文本命中优先（详细地址写着「吉林大学」「2号楼」等），否则省市区唯一命中（同区多所学校不猜，交回顾客手选）。
+3. 学校/校区/楼栋的数据源与手选完全一致（`fetchSchools/fetchZones/fetchBuildings`），选中后仍可用原来的 picker 修改 —— 既有校区/楼栋交互不变。
+4. 所有判定都是"唯一命中才自动选"，宁可不选也不选错；单测 `tests/address-autofill.spec.ts` 覆盖省市区命中、文本命中、同区多校、单校区/单楼栋兜底。
+5. **H5 自动定位的两条通路**（`getCurrentPosition`）：微信内先走 JS-SDK `wx.getLocation({type:'gcj02'})`（`utils/wechat.ts::getWxLocation`，`jsApiList` 已含 `getLocation`，签名走 zhao-sso `jssdk-signature`）；非微信/签名不可用时退 `uni.getLocation`（浏览器定位，超时 8s，权限被拒即返回 null）。微信浏览器的 `navigator.geolocation` 常被策略拒绝，JS-SDK 才是主通路。H5 兜底定位要求 `accuracy ≤ 1500m`：uni-h5 在浏览器定位失败时会静默退回 IP 定位（精度几公里），这种坐标会把详细地址带到隔壁街，直接丢弃。
+6. **手动定位（地图选点）兜底**：自动定位失败/被拒时，地址编辑页有「地图选点」、结算页内联表单有「地图选点填地址」，都用 `LocationPicker` 拖地图选点 → `reverseGeocode` → 回填省市区 + 详细地址 + 学校/校区/楼栋（`applyGeo(addr,{overwriteDetail:true})` 覆盖地址，门牌仍可编辑）。结算页内联表单的 `onMarked` 同样按「顾客主动换点」覆盖详细地址，避免自动定位留下的路名残留。即"自动定位优先，拿不到就手动定位"，两条路输出同一份表单数据。
 
 ## 5. 骑手端导航与联系顾客
 
@@ -99,6 +118,8 @@ from "order" order by id desc limit 20;
 
 - [ ] 新增地址字段/坐标字段时：迁移幂等 + 生产 `DB_SYNC=0` 先补列
 - [ ] 换地址链路有「清空标点/清空旧楼栋」逻辑
+- [ ] 选点面板的中心来源优先级（地址→店铺→定位→默认）改动时同步 `pickMarkCenter` 单测
+- [ ] 自动填学校/校区/楼栋的判定改动时同步 `address-autofill` 单测（只自动选「唯一命中」）
 - [ ] 缺坐标、缺 key、缺手机号三处都有**降级文案**，不抛原始错误
 - [ ] 骑手端新增能力只走 `nav-phone.ts` 适配层
 - [ ] 线上验证：一笔校外单（有标点）+ 一笔校内单（楼栋坐标）+ 一笔无标点单跑通
