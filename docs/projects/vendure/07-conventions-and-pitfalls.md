@@ -147,6 +147,8 @@ C 端大首页查询容易触发复杂度上限。优化顺序：减少嵌套字
 9. **骑手端跨端能力必须走适配层**：导航与拨号统一走 `waimai/src/pkg-rider/nav-phone.ts`（`planNav/planFullNav/planCall` + `executeNavPlan/executeCallAction`），页面禁止直接 `window.location.href` 或裸 `uni.makePhoneCall`。小程序用 `wx.openLocation`/`uni.openLocation`，H5 微信内优先腾讯 URI，手机浏览器走高德 URI，桌面复制地址；拨号在小程序/App 走系统拨号，H5 手机端可短信，桌面只复制。
 10. **部署替换 hash 资源会让旧页面白屏**：用户停留在旧 index.html 时，点路由会 `import` 已删除的旧 chunk，报 `Failed to fetch dynamically imported module`。发布脚本已保留线上旧 `assets` 7 天，并写入 `version.json` 供页面提示刷新；排查该报错先看服务器上旧 chunk 是否还在，不要先怀疑业务代码。
 11. **骑手信用分只影响「接新单」**：`rider.service.ts` 拆分两个守卫——`requireApprovedRider`（仅审核态，用于在途任务/导航/路线/联系顾客/取货送达/转单/钱包/大厅只读）与 `assertApprovedRider`（审核态 + 信用分≥60 + 合规未阻断，仅用于抢单/批量接单/接自营单/预约接力/上线）。新增骑手接口时按此口径选守卫，扣分不得导致已接订单无法送达。
+12. **校外直送必须标点**：校内单靠楼栋坐标导航；校外（R3）没有楼栋，坐标来自顾客下单时标注——`campusSetDeliveryTarget(lat, lng)` 写入 activeOrder `customFields.lat/lng`（gcj02），`riderNav` 在无楼栋坐标时用订单坐标兜底。**未标注不阻断下单**：结算页黄色提示 + 提交前二次确认，骑手端降级为「复制收货地址」，不要报「未配置地图 Key」。换收货地址必须清空已标点，否则会把骑手导到上一个地址。
+13. **H5 地图选点依赖 Key**：`LocationPicker` 使用 uni-app `map` 组件，H5 底图 key 由 `main.ts` 注入 `__uniConfig.qqMapKey`（来自 `VITE_QQMAP_KEY`）；初始中心用 `forwardGeocode(收货地址)` 解析，失败回退定位。小程序/App 用原生 `map` 点击取点。
 
 ## 10. 代码约定
 
