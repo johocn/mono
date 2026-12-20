@@ -179,8 +179,14 @@ pm2 logs vendure --lines 100
 ### 5.3 后台
 
 1. `npm run build:h5`
-2. 上传到 `/guanli/` 对应静态目录
+2. 上传到 `/guanli/` 对应静态目录（`node scripts/deploy.mjs` 已内置：原子切换 + 失败回滚 + 旧 assets 保留 7 天）
 3. 检查登录、选店、订单列表、装修保存
+
+### 5.4 发布治理：旧 hash 资源与版本提示
+
+- **旧 assets 保留 7 天**：`waimai/scripts/deploy-h5.mjs` 与 `vshop/web-admin/scripts/deploy.mjs` 在切换新产物后，会把上一版 `assets` 中 7 天内更新过的文件合并进来。原因：微信/Safari 会缓存 `index.html`，用户在旧页面上点路由会 `import` 旧 chunk，直接删掉就是整页 `Failed to fetch dynamically imported module`。
+- **版本提示刷新**：waimai 部署时写入 `/waimai/version.json`（本次部署时间戳）；`src/utils/app-version.ts` 在 H5 `App.vue onShow` 比对本地缓存版本，发现变更弹窗提示刷新（首次访问只记录不打扰）。
+- 发布后自检：`curl -s <站点>/waimai/version.json`、首页 200、入口 JS 200；后台再确认 `/guanli/` 首页 base 仍是 `/guanli/`。
 
 ## 6. Nginx 反代要点
 

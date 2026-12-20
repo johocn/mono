@@ -144,6 +144,9 @@ C 端大首页查询容易触发复杂度上限。优化顺序：减少嵌套字
 6. **后台部署路径固定 `/guanli/`**：改 base 要同步 `src/manifest.json` 的 `h5.router.base` 与 Nginx。
 7. **环境变量只认 `VITE_`**：没前缀不会进产物；密钥禁止进前端，提交前跑 `npm run check:secrets`。
 8. **条件编译**：跨端代码用 `// #ifdef H5` / `// #ifndef H5`，不要用 `window` 直接判断（小程序会报错）。
+9. **骑手端跨端能力必须走适配层**：导航与拨号统一走 `waimai/src/pkg-rider/nav-phone.ts`（`planNav/planFullNav/planCall` + `executeNavPlan/executeCallAction`），页面禁止直接 `window.location.href` 或裸 `uni.makePhoneCall`。小程序用 `wx.openLocation`/`uni.openLocation`，H5 微信内优先腾讯 URI，手机浏览器走高德 URI，桌面复制地址；拨号在小程序/App 走系统拨号，H5 手机端可短信，桌面只复制。
+10. **部署替换 hash 资源会让旧页面白屏**：用户停留在旧 index.html 时，点路由会 `import` 已删除的旧 chunk，报 `Failed to fetch dynamically imported module`。发布脚本已保留线上旧 `assets` 7 天，并写入 `version.json` 供页面提示刷新；排查该报错先看服务器上旧 chunk 是否还在，不要先怀疑业务代码。
+11. **骑手信用分只影响「接新单」**：`rider.service.ts` 拆分两个守卫——`requireApprovedRider`（仅审核态，用于在途任务/导航/路线/联系顾客/取货送达/转单/钱包/大厅只读）与 `assertApprovedRider`（审核态 + 信用分≥60 + 合规未阻断，仅用于抢单/批量接单/接自营单/预约接力/上线）。新增骑手接口时按此口径选守卫，扣分不得导致已接订单无法送达。
 
 ## 10. 代码约定
 
