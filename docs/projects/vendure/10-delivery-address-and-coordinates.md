@@ -79,12 +79,84 @@ campusSetDeliveryTarget(
 
 ## 5. 骑手端导航与联系顾客
 
-文件：`packages/campus-delivery-plugin/src/rider-ops.service.ts`（`riderNav`）、`waimai/src/pkg-rider/nav-phone.ts`
+文件：`packages/campus-delivery-plugin/src/rider-ops.service.ts`（`riderNav`）、`rider-task.service.ts`（`customerContact`）、`privacy-number.service.ts`（`resolve`）、`waimai/src/modules/nav/`（`platform.ts` / `plan.ts` / `locate.ts` / `exec.ts` / `report.ts` / `route.ts`）
 
-1. **坐标优先级**：`building?.lat ?? order.customFields.lat`（同理 lng）——校内靠楼栋，校外靠顾客标点；两者都没有时**降级为「复制收货地址」**，不得报「未配置地图 Key」。
-2. 跨端能力统一走适配层：`planNav / planFullNav / planCall` + `executeNavPlan / executeCallAction`；页面禁止直接 `window.location.href` 或裸 `uni.makePhoneCall`。H5 微信内优先腾讯 URI，手机浏览器高德，桌面复制地址。
-3. **联系顾客**：优先隐私号；无隐私号回退订单 `shippingAddress.phoneNumber` → `customFields.contactPhone`；仍无则提示「顾客未留手机号，请联系商家」，不许抛出未捕获异常（历史工单 `9VPVCYKLJM5PXBXG` 即此类）。
-4. 骑手守卫口径：`requireApprovedRider`（审核态，用于在途任务/导航/联系顾客/取货送达/转单/钱包）与 `assertApprovedRider`（审核态+信用分≥60+合规，仅抢单/接单/上线）。扣分不得导致已接订单无法送达。
+### 5.1 页面与状态
+
+页面：`waimai/src/pkg-rider/pages/rider-delivering.vue`（骑手「配送中/我的任务」）。
+
+- 任务状态：`deliveryStatus = assigned`（待取货） / `in_progress`（已取货、配送中）。
+- 路线段位：`R1/R2` 两段接力——第一段 `leg=1` 店铺取货点 → 校园交接点；第二段 `leg=2` 交接点取货 → 收货楼栋；`R3/R5` 一段直达 店铺 → 收货楼栋/顾客标点。
+- 收货坐标优先级：楼栋 `building.lat/lng` → 顾客下单标点 `customFields.lat/lng`；都缺时先 `withGeocodedTarget` 用 `buildingDetail/buildingName` 反查腾讯 geocoder（单点导航与全程导航都做）；仍拿不到才降级「复制收货地址」，不得报「未配置地图 Key」。
+
+### 5.2 单点导航（「导航去取货」/「导航去送达」）
+
+入口 `openNav(o)`：`campusRiderNav(orderId)` → 按「路线 + 段位 + 是否已取货」算当前目标。
+
+| 场景 | 未取货 `assigned`（按钮：导航去取货） | 已取货 `in_progress`（按钮：导航去送达） |
+|---|---|---|
+| R1/R2 第一段 | 骑手位置 → 店铺取货点 | 骑手位置 → 交接点 |
+| R1/R2 第二段 | 骑手位置 → 交接点（取货） | 骑手位置 → 收货楼栋 / 顾客标点 |
+| R3/R5 直达 | 骑手位置 → 店铺取货点 | 骑手位置 → 收货楼栋 / 顾客标点 |
+
+- 接力单缺交接点坐标直接提示「缺交接点坐标」，不导航。
+- 起点 = 骑手当前位置（见 5.4）；设备定位失败时用近似锚点：**接力第二段交接点优先，第一段/直达店铺优先**（`resolveNavAnchor`），不再一律导回店铺。
+- 执行：H5 微信内优先腾讯 URI（`type=ride`，带 `from/fromcoord`），手机浏览器高德 URI（带 `from`），桌面复制地址；小程序 `wx.openLocation`/`uni.openLocation`；首选失败逐级降级。
+
+### 5.3 全程导航（单卡「🗺️ 全程导航」）
+
+入口 `openFullNav(o)`：`resolveFullNavPoints` + `planFullNav`，起点同上，终点与途经点：
+
+| 场景 | 终点 | 途经点 |
+|---|---|---|
+| R1/R2 第一段，未取货 | 交接点 | 店铺（先取货再到交接点） |
+| R1/R2 第一段，已取货 | 交接点 | 无 |
+| R1/R2 第二段，未取货 | 收货楼栋 / 顾客标点 | 交接点（先取货再送楼栋） |
+| R1/R2 第二段，已取货 | 收货楼栋 / 顾客标点 | 无 |
+| R3/R5 直达，未取货 | 收货楼栋 / 顾客标点 | 店铺（先取货再送达） |
+| R3/R5 直达，已取货 | 收货楼栋 / 顾客标点 | 无 |
+
+- H5 微信内腾讯 URI 统一 `type=ride`（骑行，不再误用 `type=drive` 驾车）+ 起点 + 途经点 + 终点；无 Key 落高德 URI（带 `via`/`from`）；小程序/App 只能先导当前终点，途经点保留在复制文案；桌面复制「从：… / 先到：… / 终点…」。
+- 多单路线是另一套入口：「导航到当前站」按后端 `campusRiderRoutePlan` 先取后送排序；「全程路线」用 `campusRiderRouteTrack` 画折线。停靠点设备定位失败时，近似起点优先上一站；第一站按需取该站订单的 `riderNav` 锚点（仅定位失败才请求）。
+
+### 5.4 起点定位与多端适配
+
+- `planNav` 的 `origin` 必填（取不到传 `null`），由 `locateRider()` 产出，单级超时 + 总预算：
+  1. 本机缓存 `nav_origin_v1`（2 分钟；H5 用 `localStorage`，小程序/App 用 uni storage）
+  2. **H5（含微信内 H5）统一复用 `utils/geo.ts::getCurrentPosition`**（与结算页/地址编辑「自动定位」同一套方案）：微信 JS-SDK `wx.getLocation(gcj02)`（5s 竞速）→ 浏览器 `navigator.geolocation` → uni-h5 `getLocation` 的腾讯 IP 粗定位兜底（精度差但微信 H5 可用）；`getCurrentPosition` 内置进行中请求共享（首页/结算/骑手预热并发只定位一次）。H5 导航入口预算放宽到 `timeoutMs 12000 / budgetMs 13000`（`primeLocation` 12000/14000，定位上报 12000/13000）。
+  3. 非 H5 小程序/App：`uni.getLocation(gcj02)`（拒绝时 `promptLocationSetting` 给设置引导）
+  4. 后端最后上报 `riderLat/riderLng`
+  5. 近似锚点（`resolveNavAnchor`，`approximate=true` 并 toast 提示核对）
+- **平台能力必须走 `modules/nav/platform.ts`**：
+
+| 能力 | H5 / 微信内 H5 | 微信小程序 | 其他小程序（支付宝/抖音/百度） | App |
+|---|---|---|---|---|
+| 存储 | `localStorage` | `uni.getStorageSync/setStorageSync` | 同左 | 同左 |
+| 定位 | `getCurrentPosition`（JS-SDK → geolocation → 腾讯 IP 兜底） | `uni.getLocation` | `uni.getLocation` | `uni.getLocation` |
+| 拨号 | `tel:` | `uni.makePhoneCall` | `uni.makePhoneCall` | `uni.makePhoneCall` |
+| 短信 | `sms:` | 不支持（仅复制/拨号） | 不支持 | `uni.sendSms` |
+| 复制 | `navigator.clipboard` → `execCommand('copy')` | `uni.setClipboardData` | `uni.setClipboardData` | `uni.setClipboardData` |
+| 地图导航 | 腾讯 URI（微信内）→ 高德 URI → 复制 | `wx.openLocation` | `uni.openLocation` | `plus.runtime.openURL` / `uni.openLocation` |
+
+> 2026-12-22 生产踩坑：uni-app H5 的 `window.uni` 只有 `navigateTo/reLaunch/redirectTo/switchTab` 四个方法，`makePhoneCall/setClipboardData/getLocation/getStorageSync` 全为 `undefined`。旧代码用 `globalThis.uni` 探测这些 API，导致 H5 上拨号/复制报「获取联系方式失败」、定位缓存永不写入、uni 定位兜底空转。现统一在 `platform.ts` 按 `isH5Runtime()` 分流，非 H5 才用 uni-app 运行时（带 `typeof` 守卫，Node 单测安全）。
+>
+> 2026-12-22 二次踩坑：微信内 H5 的 `navigator.geolocation` 常被拒，导航旧链路只有 JS-SDK + 浏览器 geolocation，导致骑手起点始终为空（导航去取货/全程导航没有当前位置）；首页左上角也没有按定位自动选楼栋。现 H5 定位复用结算页 `getCurrentPosition`（uni-h5 会降级腾讯 IP 粗定位），首页/骑手导航共享 `geo_position_v1` 缓存。
+
+### 5.6 外卖首页左上角「就近楼栋」
+
+- 首页 `pages/home/index.vue` 的 `delivery_target`（校区 + 楼栋）支持自动就近：`load()` 后调用 `autoPickNearestTarget()`，复用 `getCurrentPosition()` + `findNearestByPosition(pos, allBuildings)` 跨分区取最近有坐标楼栋，写入 `delivery_target`（`auto=true`、`channelToken`）并刷新店铺/距离；定位失败保持原目标不阻断首页。
+- 渠道解析 `resolveCampusChannelToken()`：本地目标 `channelToken` → `lastStoreToken()`（`waimai_last_store_token`）→ 当前 `tenantStore.token` → 首个营业店铺 `channelToken`（必须 `isShopChannelToken`）。
+- 用户手动在首页弹层选楼栋时 `delivery_target.manual=true`，后续首页不再按定位覆盖；旧版/自动保存的目标没有 `manual` 标记，会按定位重新就近选择。结算页 `saveNearestTarget` 写入 `auto=true` + `channelToken`。
+
+### 5.5 联系顾客
+
+入口 `contactCustomer(o)` → `campusRiderCustomerContact(orderId)`（用订单渠道 token）。
+
+- 权限：`requireApprovedRider`（仅审核态）+ 订单 `deliveryStaffId === rider.id`；支持跨渠道查单。
+- 取号优先级：订单 `customFields.contactPhone` → 顾客账号 `customer.phoneNumber` → 收货地址 `shippingAddress.phone`；都没有则 `display=null`，前端提示「顾客未留手机号，请通过在线客服联系」。
+- 号码保护：`privacy.resolve` 按**订单所属渠道**解析（不是 `ctx.channelId`）；未开启保护返回真实号；开启返回 `{ protected, display, callable, provider, expiresAt, note }`，脱敏时 `callable=null` 只能复制。
+- 前端：无号码提示；桌面只展示并复制；H5 手机/微信弹「拨打/发短信/复制」；脱敏不可拨时弹窗展示脱敏号；连续 3 次拨打提示可上报「联系不上顾客」并打开异常面板；复制/拨号结果以 `executeCallAction` 返回值为准，失败提示「获取联系方式失败」，不得假成功。
+- 骑手守卫口径：`requireApprovedRider`（审核态，用于在途任务/导航/联系顾客/取货送达/转单/钱包）与 `assertApprovedRider`（审核态+信用分≥60+合规，仅抢单/接单/上线）。扣分不得导致已接订单无法送达。
 
 ## 6. 排障路径（按现象）
 
@@ -112,7 +184,7 @@ from "order" order by id desc limit 20;
 - 结算页：`waimai/src/pkg-order/pages/checkout.vue`、`waimai/src/components/LocationPicker.vue`
 - 订单详情/地址改址：`waimai/src/pkg-order/pages/order-detail.vue`、`campus-delivery-plugin/src/address-change.service.ts`
 - 后端落单：`campus-delivery-plugin/src/hall-shop.resolver.ts`、`campus-config.service.ts`（`setDeliveryTarget`）、`custom-fields.ts`
-- 骑手端：`campus-delivery-plugin/src/rider-ops.service.ts`、`rider.service.ts`、`waimai/src/pkg-rider/nav-phone.ts`
+- 骑手端：`campus-delivery-plugin/src/rider-ops.service.ts`、`rider.service.ts`、`waimai/src/modules/nav/`
 - 相关坑位：[07-conventions-and-pitfalls.md](./07-conventions-and-pitfalls.md) §9 第 12-13 条
 
 ## 8. 改动自检
@@ -122,5 +194,5 @@ from "order" order by id desc limit 20;
 - [ ] 选点面板的中心来源优先级（地址→店铺→定位→默认）改动时同步 `pickMarkCenter` 单测
 - [ ] 自动填学校/校区/楼栋的判定改动时同步 `address-autofill` 单测（只自动选「唯一命中」）
 - [ ] 缺坐标、缺 key、缺手机号三处都有**降级文案**，不抛原始错误
-- [ ] 骑手端新增能力只走 `nav-phone.ts` 适配层
+- [ ] 骑手端新增能力只走 `src/modules/nav/` 适配层（页面不直接调用平台定位/导航 API）
 - [ ] 线上验证：一笔校外单（有标点）+ 一笔校内单（楼栋坐标）+ 一笔无标点单跑通
