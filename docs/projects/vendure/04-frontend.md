@@ -163,6 +163,8 @@ src/api/fragments.ts 共享 GraphQL fragment
 | 售后 | `pkg-after-sale/pages/apply.vue`、`list.vue`、`detail.vue` |
 | 首页店铺卡 | `components/ShopRecommend.vue`、`utils/shopDisplay.ts` |
 | 平台首页 | `templates/platform/pages/PlatformHome.vue` |
+| 骑手接单大厅 | `pkg-rider/pages/rider-home.vue`（块顺序固定：自营任务 → 接力预约 → 第二段大厅；双角色时自营单未送到交接点，不展示别人的接力单，只保留本人预约） |
+| 骑手在途 / 全程导航 | `pkg-rider/pages/rider-delivering.vue` + `src/modules/nav/`（H5 订单里没有骑手坐标：起点走 `locateRider()` 五级兜底，缓存/后端上报/交接点都取不到才不传） |
 
 支付状态机注意：`payment.vue` 的 `PAYABLE_STATES` 包含 `AddingItems`，页面会自行 transition；后端 `RelaxArrangingPaymentGuardPlugin` 放宽了进入 `ArrangingPayment` 的顾客/配送方式校验。
 

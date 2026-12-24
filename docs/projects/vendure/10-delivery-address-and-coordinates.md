@@ -147,6 +147,11 @@ campusSetDeliveryTarget(
 - 首页 `pages/home/index.vue` 的 `delivery_target`（校区 + 楼栋）支持自动就近：`load()` 后调用 `autoPickNearestTarget()`，复用 `getCurrentPosition()` + `findNearestByPosition(pos, allBuildings)` 跨分区取最近有坐标楼栋，写入 `delivery_target`（`auto=true`、`channelToken`）并刷新店铺/距离；定位失败保持原目标不阻断首页。
 - 渠道解析 `resolveCampusChannelToken()`：本地目标 `channelToken` → `lastStoreToken()`（`waimai_last_store_token`）→ 当前 `tenantStore.token` → 首个营业店铺 `channelToken`（必须 `isShopChannelToken`）。
 - 用户手动在首页弹层选楼栋时 `delivery_target.manual=true`，后续首页不再按定位覆盖；旧版/自动保存的目标没有 `manual` 标记，会按定位重新就近选择。结算页 `saveNearestTarget` 写入 `auto=true` + `channelToken`。
+- **重新定位与授权引导（2026-12-23）**：首页楼栋弹层顶部提供「重新定位（按当前位置选最近楼栋）」，点击调用 `getCurrentPositionDetailed(true)` 强制刷新定位，成功则覆盖当前目标（含手动选择）并按最近楼栋重拉店铺/距离。失败时 `geo.ts` 返回 `reason`（`denied` / `timeout` / `unavailable`）：
+  - `denied`（微信 JS-SDK 拒绝、`uni.getLocation` 报权限拒绝或浏览器 `navigator.permissions` 为 denied）：弹「定位权限被拒绝」，主按钮「手动选择」打开楼栋弹层，另一按钮「去授权」；小程序/App 调 `uni.openSetting` 授权后自动重新定位，H5 展示分端开启步骤（微信：设置 → 微信 → 位置；浏览器：地址栏锁/站点图标 → 位置 → 允许），可再点「重新定位」或转手动选择。
+  - 非拒绝（超时/不可用）：弹「定位失败」，提供「手动选择」或「重新定位」重试。
+  - 弹窗前先关闭楼栋弹层（`target-mask` z-index 1000 高于 `uni.showModal` 999，否则弹窗按钮被遮罩挡住点击）。
+  - **首页自动定位失败根因（2026-12-23 二次修复）**：uni-app 首页 `onShow` 会早于 `load()` 完成触发，`autoPickNearestTarget` 在店铺列表（含 `channelToken`）未就绪时调用 `resolveCampusChannelToken()` 得到空串，随后用空 token 查默认渠道的 `campusZones/campusBuildings`，查到默认渠道测试校区/楼栋（或空数据），导致首页左上角定位错误/失败；而结算页新增地址在页面内先 `fetchStoreList()` 再定位，所以定位有效。修复：`storesReady` 标志 + `autoPickNearestTarget` 未就绪直接返回（由 `load()` 完成后再触发）；`ensureCampusChannelToken()` 在 token 为空时先补拉店铺列表；`applyNearestTarget` / `openTargetSheet` / `pickTargetZone` 禁止空 token 回退默认渠道。
 
 ### 5.5 联系顾客
 
